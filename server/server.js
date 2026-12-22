@@ -1,14 +1,24 @@
 import cors from "cors";
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { filterProductHighlights } from "./filterProductHighlights.js";
-import { getScenesByDuration } from "./templates/sceneTemplates.js";
+import { getScenesByDuration, getStageAllocations } from "./templates/sceneTemplates.js";
+import {
+  analyzeTranscript,
+  applyTemplateToScenes,
+  compareWithSceneTemplate,
+  durationBucket,
+  medianTemplate,
+  normalizeSegments,
+} from "./analysis.js";
 
 const app = express();
 const port = process.env.PORT ?? 3001;
+const dataDir = fileURLToPath(new URL("./data/", import.meta.url));
 const dataFile = fileURLToPath(new URL("./data/stories.json", import.meta.url));
+const analysesFile = fileURLToPath(new URL("./data/analyses.json", import.meta.url));
 
 app.use(cors());
 app.use(express.json());
@@ -59,14 +69,41 @@ function validateInput(input) {
   return null;
 }
 
-async function readStories() {
-  const contents = await readFile(dataFile, "utf8");
-  const stories = JSON.parse(contents);
-  if (!Array.isArray(stories)) {
-    throw new Error("Format server/data/stories.json harus berupa array.");
+// Folder/file data dibuat otomatis: clone baru tidak lagi error hanya
+// karena server/data belum ada. File rusak dipindah jadi cadangan
+// *.corrupt-<waktu> (tidak dihapus) lalu mulai dari array kosong.
+async function readJsonArray(file) {
+  await mkdir(dataDir, { recursive: true });
+  let contents;
+  try {
+    contents = await readFile(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      await writeFile(file, "[]\n", "utf8");
+      return [];
+    }
+    throw error;
   }
-  return stories;
+  try {
+    const parsed = JSON.parse(contents);
+    if (!Array.isArray(parsed)) throw new Error("bukan array");
+    return parsed;
+  } catch {
+    const backup = `${file}.corrupt-${Date.now()}`;
+    await rename(file, backup);
+    console.warn(`File data rusak, dipindah ke ${backup}; mulai dari kosong.`);
+    await writeFile(file, "[]\n", "utf8");
+    return [];
+  }
 }
+
+async function writeJsonArray(file, items) {
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(file, `${JSON.stringify(items, null, 2)}\n`, "utf8");
+}
+
+const readStories = () => readJsonArray(dataFile);
+const readAnalyses = () => readJsonArray(analysesFile);
 
 app.get("/api/stories", async (_request, response, next) => {
   try {
@@ -104,13 +141,29 @@ app.post("/api/generate-story", async (request, response, next) => {
       character: input.character,
       productHighlights,
     };
-    const sceneData = getScenesByDuration(duration, sceneProductData);
+    let sceneData = getScenesByDuration(duration, sceneProductData);
+    let appliedAnalysisTemplate = null;
+    if (request.body.analysisTemplate?.segments) {
+      const { totalSeconds } = getStageAllocations(duration);
+      sceneData = applyTemplateToScenes(
+        sceneData,
+        request.body.analysisTemplate.segments,
+        totalSeconds,
+      );
+      appliedAnalysisTemplate = {
+        category: request.body.analysisTemplate.category ?? null,
+        bucket: request.body.analysisTemplate.bucket ?? null,
+        count: request.body.analysisTemplate.count ?? null,
+        segments: request.body.analysisTemplate.segments,
+      };
+    }
     const story = {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
       duration: String(duration),
       input,
       productHighlights,
+      appliedAnalysisTemplate,
       scenes: sceneData.map((scene) => ({
         id: randomUUID(),
         ...scene,
@@ -122,9 +175,121 @@ app.post("/api/generate-story", async (request, response, next) => {
 
     const stories = await readStories();
     stories.push(story);
-    await writeFile(dataFile, `${JSON.stringify(stories, null, 2)}\n`, "utf8");
+    await writeJsonArray(dataFile, stories);
 
     response.status(201).json(story);
+  } catch (error) {
+    next(error);
+  }
+});
+
+
+// ---- Modul Analisa Video Viral ----
+
+app.get("/api/analyses", async (_request, response, next) => {
+  try {
+    response.json(await readAnalyses());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/analyses", async (request, response, next) => {
+  const body = request.body || {};
+  if (typeof body.transcript !== "string" || !body.transcript.trim()) {
+    return response.status(400).json({ error: 'Field "transcript" wajib diisi.' });
+  }
+  const durationSeconds = Number(body.durationSeconds) || 0;
+  if (durationSeconds < 0 || durationSeconds > 3600) {
+    return response.status(400).json({ error: 'Field "durationSeconds" harus antara 0 dan 3600.' });
+  }
+  try {
+    const result = await analyzeTranscript(body.transcript, {
+      format: ["auto", "srt", "vtt", "teks"].includes(body.format) ? body.format : "auto",
+      durationSeconds,
+      useAi: body.useAi === true,
+    });
+    const analysis = {
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      title: String(body.title || "Video tanpa judul").slice(0, 160),
+      platform: String(body.platform || "").slice(0, 40),
+      category: String(body.category || "").slice(0, 60),
+      views: Number(body.views) || null,
+      url: String(body.url || "").slice(0, 500),
+      durationSeconds: result.durationSeconds,
+      bucket: durationBucket(result.durationSeconds),
+      format: result.format,
+      estimatedTiming: result.estimatedTiming,
+      method: result.method,
+      warning: result.warning,
+      cues: result.cues,
+      segments: result.segments,
+    };
+    const analyses = await readAnalyses();
+    analyses.push(analysis);
+    await writeJsonArray(analysesFile, analyses);
+    response.status(201).json(analysis);
+  } catch (error) {
+    if (/Transkrip|Format SRT/.test(error.message)) {
+      return response.status(400).json({ error: error.message });
+    }
+    next(error);
+  }
+});
+
+app.put("/api/analyses/:id/segments", async (request, response, next) => {
+  try {
+    const analyses = await readAnalyses();
+    const analysis = analyses.find((item) => item.id === request.params.id);
+    if (!analysis) return response.status(404).json({ error: "Analisa tidak ditemukan." });
+    try {
+      analysis.segments = normalizeSegments(request.body?.segments, analysis.durationSeconds).map(
+        (segment, index) => ({ ...segment, text: segment.text || analysis.segments[index]?.text || "" }),
+      );
+    } catch (error) {
+      return response.status(400).json({ error: error.message });
+    }
+    analysis.method = "edit-manual";
+    await writeJsonArray(analysesFile, analyses);
+    response.json(analysis);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/analyses/:id", async (request, response, next) => {
+  try {
+    const analyses = await readAnalyses();
+    const remaining = analyses.filter((item) => item.id !== request.params.id);
+    if (remaining.length === analyses.length) {
+      return response.status(404).json({ error: "Analisa tidak ditemukan." });
+    }
+    await writeJsonArray(analysesFile, remaining);
+    response.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/analysis-template", async (request, response, next) => {
+  try {
+    const analyses = await readAnalyses();
+    const template = medianTemplate(analyses, {
+      category: String(request.query.category || ""),
+      bucket: String(request.query.bucket || ""),
+    });
+    const duration = request.query.duration || "30 detik";
+    let comparison = null;
+    try {
+      const { allocations, totalSeconds } = getStageAllocations(
+        /^\d+$/.test(String(duration)) ? Number(duration) : duration,
+      );
+      comparison = { duration, totalSeconds, rows: compareWithSceneTemplate(template, allocations) };
+    } catch {
+      comparison = null;
+    }
+    response.json({ template, comparison });
   } catch (error) {
     next(error);
   }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AnalysisPage from "./AnalysisPage.jsx";
 
 const initialForm = {
   productName: "",
@@ -40,6 +41,8 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
   const [openBriefSceneId, setOpenBriefSceneId] = useState(null);
+  const [page, setPage] = useState("story");
+  const [analysisTemplate, setAnalysisTemplate] = useState(null);
 
   useEffect(() => {
     async function loadLatestStory() {
@@ -74,7 +77,9 @@ export default function App() {
       const response = await fetch("/api/generate-story", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(
+          analysisTemplate ? { ...form, analysisTemplate } : form,
+        ),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -115,8 +120,54 @@ export default function App() {
             Isi detail produk. Kerangka ini akan menyusun prompt gambar dan
             caption dari hook hingga ajakan bertindak.
           </p>
+          <nav className="mt-6 flex gap-2" aria-label="Halaman">
+            {[
+              ["story", "Buat Story"],
+              ["analisa", "Analisa Video Viral"],
+            ].map(([key, label]) => (
+              <button
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                  page === key
+                    ? "bg-violet-700 text-white"
+                    : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+                key={key}
+                onClick={() => setPage(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
         </header>
 
+        {page === "analisa" ? (
+          <AnalysisPage
+            onApplyTemplate={(template) => {
+              setAnalysisTemplate(template);
+              setPage("story");
+            }}
+          />
+        ) : (
+        <>
+
+        {analysisTemplate && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-900">
+            <span>
+              Memakai template pola dari {analysisTemplate.count} video viral
+              {analysisTemplate.category ? ` kategori ${analysisTemplate.category}` : ""}
+              {analysisTemplate.bucket ? ` kelompok ±${analysisTemplate.bucket} detik` : ""}.
+              Alokasi detik scene mengikuti median segmen Hook–CTA.
+            </span>
+            <button
+              className="rounded-lg border border-orange-300 bg-white px-3 py-1.5 font-semibold text-orange-700 hover:bg-orange-100"
+              onClick={() => setAnalysisTemplate(null)}
+              type="button"
+            >
+              Lepas template
+            </button>
+          </div>
+        )}
         <div className="grid gap-8 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
           <section className="h-fit rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 className="text-xl font-semibold">Detail produk</h2>
@@ -343,6 +394,8 @@ export default function App() {
             )}
           </section>
         </div>
+        </>
+        )}
         <p className="mt-8 text-center text-xs text-slate-400">
           Gambar masih berupa placeholder. Prompt yang dihasilkan dapat digunakan
           saat integrasi image generation ditambahkan.

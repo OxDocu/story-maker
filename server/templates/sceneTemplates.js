@@ -262,6 +262,16 @@ function getDurationConfig(duration) {
   return { seconds, stages, allocations: allocateCustomDuration(seconds, stages) };
 }
 
+// Alokasi detik per stage untuk satu durasi, dipakai modul Analisa
+// untuk membandingkan template bawaan dengan pola video viral.
+export function getStageAllocations(duration) {
+  const { seconds, stages, allocations } = getDurationConfig(duration);
+  return {
+    totalSeconds: seconds,
+    allocations: stages.map((stage, index) => ({ stage, duration: allocations[index] })),
+  };
+}
+
 export function getScenesByDuration(duration, productData) {
   const { stages, allocations } = getDurationConfig(duration);
   let startTime = 0;
