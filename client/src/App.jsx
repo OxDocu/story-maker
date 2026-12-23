@@ -43,6 +43,12 @@ export default function App() {
   const [openBriefSceneId, setOpenBriefSceneId] = useState(null);
   const [page, setPage] = useState("story");
   const [analysisTemplate, setAnalysisTemplate] = useState(null);
+  const [apiPanelOpen, setApiPanelOpen] = useState(false);
+  const [apiStatus, setApiStatus] = useState(null);
+  const [apiDraft, setApiDraft] = useState({ gemini: "", groq: "" });
+  const [apiTouched, setApiTouched] = useState({ gemini: false, groq: false });
+  const [apiSaving, setApiSaving] = useState(false);
+  const [apiMessage, setApiMessage] = useState("");
 
   useEffect(() => {
     async function loadLatestStory() {
@@ -93,6 +99,44 @@ export default function App() {
     }
   }
 
+  async function openApiPanel() {
+    setApiPanelOpen(true);
+    setApiMessage("");
+    setApiDraft({ gemini: "", groq: "" });
+    setApiTouched({ gemini: false, groq: false });
+    try {
+      const response = await fetch("/api/settings/api-keys");
+      if (response.ok) setApiStatus(await response.json());
+    } catch {
+      setApiMessage("Status API key tidak dapat dimuat. Pastikan server berjalan.");
+    }
+  }
+
+  async function saveApiKeys() {
+    setApiSaving(true);
+    setApiMessage("");
+    try {
+      const body = {};
+      if (apiTouched.gemini) body.gemini = apiDraft.gemini.trim();
+      if (apiTouched.groq) body.groq = apiDraft.groq.trim();
+      const response = await fetch("/api/settings/api-keys", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "API key gagal disimpan.");
+      setApiStatus(result);
+      setApiDraft({ gemini: "", groq: "" });
+      setApiTouched({ gemini: false, groq: false });
+      setApiMessage("Tersimpan. Bedah dengan AI langsung memakai key ini.");
+    } catch (requestError) {
+      setApiMessage(requestError.message || "Tidak dapat terhubung ke server.");
+    } finally {
+      setApiSaving(false);
+    }
+  }
+
   function exportJson() {
     if (!story) return;
     const file = new Blob([JSON.stringify(story, null, 2)], {
@@ -109,7 +153,86 @@ export default function App() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl">
-        <header className="mb-10">
+        <header className="relative mb-10">
+          <button
+            className="absolute right-0 top-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100"
+            onClick={openApiPanel}
+            type="button"
+          >
+            ⚙ Pengaturan API
+          </button>
+          {apiPanelOpen && (
+            <section
+              aria-label="Pengaturan API"
+              className="absolute right-0 top-12 z-20 w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+            >
+              <h2 className="text-lg font-semibold">Pengaturan API</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Isi salah satu saja juga bisa. Gemini dipakai duluan, Groq jadi cadangan.
+              </p>
+              {[
+                ["gemini", "GEMINI_API_KEY", "Tempel API key Gemini"],
+                ["groq", "GROQ_API_KEY", "Tempel API key Groq"],
+              ].map(([name, label, placeholder]) => (
+                <label className="mt-4 block" key={name}>
+                  <span className="mb-1.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                    {label}
+                    <span
+                      className={
+                        apiStatus?.[name]?.saved
+                          ? "text-xs font-semibold text-emerald-600"
+                          : "text-xs font-medium text-slate-400"
+                      }
+                    >
+                      {apiStatus?.[name]?.saved
+                        ? `Sudah tersimpan ${apiStatus[name].masked}`
+                        : "Belum diisi"}
+                    </span>
+                  </span>
+                  <input
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-2 focus:ring-violet-100"
+                    onChange={(event) => {
+                      setApiDraft((current) => ({ ...current, [name]: event.target.value }));
+                      setApiTouched((current) => ({ ...current, [name]: true }));
+                    }}
+                    placeholder={
+                      apiStatus?.[name]?.saved
+                        ? "Kosongkan lalu Simpan untuk menghapus"
+                        : placeholder
+                    }
+                    type="password"
+                    value={apiDraft[name]}
+                  />
+                </label>
+              ))}
+              {apiMessage && (
+                <p className="mt-4 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800" role="status">
+                  {apiMessage}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+                  onClick={() => setApiPanelOpen(false)}
+                  type="button"
+                >
+                  Tutup
+                </button>
+                <button
+                  className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-wait disabled:opacity-60"
+                  disabled={apiSaving}
+                  onClick={saveApiKeys}
+                  type="button"
+                >
+                  {apiSaving ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+              <p className="mt-4 text-xs text-slate-400">
+                Tersimpan lokal di server-mu, tidak ikut Git.
+              </p>
+            </section>
+          )}
           <p className="mb-3 text-sm font-bold uppercase tracking-[0.2em] text-violet-700">
             Affiliate Story Maker
           </p>

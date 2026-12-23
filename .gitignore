@@ -8,3 +8,4 @@ server/data/stories.json
 server/generated-images/
 server/data/analyses.json
 server/data/*.corrupt-*
+server/data/api-keys.json

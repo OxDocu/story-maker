@@ -1,7 +1,9 @@
 // Modul Analisa Video Viral: parse transkrip, segmentasi struktur,
 // template median, dan perbandingan dengan sceneTemplates.
 // Segmentasi bawaan memakai aturan kata kunci + prior posisi (estimasi,
-// dilabeli jujur di hasil). AI (Gemini/Groq) opsional bila API key ada di env.
+// dilabeli jujur di hasil). AI (Gemini/Groq) opsional bila API key diatur
+// lewat Pengaturan API di app atau env server.
+import { getApiKeys } from "./apiKeys.js";
 
 export const SEGMENT_STAGES = [
   { stage: "hook", label: "Hook" },
@@ -267,8 +269,7 @@ export function normalizeSegments(inputSegments, totalDuration) {
 }
 
 async function segmentWithAi(cues, totalDuration) {
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const groqKey = process.env.GROQ_API_KEY;
+  const { gemini: geminiKey, groq: groqKey } = await getApiKeys();
   if (!geminiKey && !groqKey) return null;
 
   const numbered = cues
@@ -357,7 +358,7 @@ export async function analyzeTranscript(transcript, options = {}) {
         assignment = aiResult.assignment;
         method = `ai-${aiResult.provider}`;
       } else {
-        warning = [warning, "AI diminta tapi GEMINI_API_KEY/GROQ_API_KEY belum diatur di server; memakai aturan kata kunci."]
+        warning = [warning, "AI diminta tapi API key Gemini/Groq belum diatur; isi lewat tombol Pengaturan API. Memakai aturan kata kunci."]
           .filter(Boolean)
           .join(" ");
       }

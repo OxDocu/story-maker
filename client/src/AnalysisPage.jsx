@@ -243,7 +243,7 @@ export default function AnalysisPage({ onApplyTemplate }) {
             <label className="flex items-start gap-2 text-sm text-slate-600">
               <input checked={form.useAi} className="mt-0.5" name="useAi" onChange={updateForm} type="checkbox" />
               <span>
-                Bedah dengan AI bila API key Gemini/Groq diatur di server. Tanpa key, memakai aturan
+                Bedah dengan AI bila API key Gemini/Groq diisi di Pengaturan API (kanan atas). Tanpa key, memakai aturan
                 kata kunci dan dilabeli estimasi.
               </span>
             </label>

@@ -13,6 +13,7 @@ import {
   medianTemplate,
   normalizeSegments,
 } from "./analysis.js";
+import { getApiKeyStatus, saveApiKeys } from "./apiKeys.js";
 
 const app = express();
 const port = process.env.PORT ?? 3001;
@@ -183,6 +184,29 @@ app.post("/api/generate-story", async (request, response, next) => {
   }
 });
 
+
+// ---- Pengaturan API key (Gemini/Groq) ----
+// Status hanya boolean + samaran; key utuh tidak pernah dikirim ke client.
+
+app.get("/api/settings/api-keys", async (_request, response, next) => {
+  try {
+    response.json(await getApiKeyStatus());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/settings/api-keys", async (request, response, next) => {
+  try {
+    const body = request.body || {};
+    response.json(await saveApiKeys({ gemini: body.gemini, groq: body.groq }));
+  } catch (error) {
+    if (/harus berupa string/.test(error.message)) {
+      return response.status(400).json({ error: error.message });
+    }
+    next(error);
+  }
+});
 
 // ---- Modul Analisa Video Viral ----
 
